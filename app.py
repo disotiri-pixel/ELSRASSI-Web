@@ -1,4 +1,5 @@
 import io, json, zipfile
+from dataclasses import asdict
 import numpy as np, pandas as pd, plotly.graph_objects as go, streamlit as st
 from elsrassi_core import SolverConfig, acceleration_to_cm_s2, run_analysis, validate_profile, validate_custom_curves
 st.set_page_config(page_title="ELSRASSI Web",page_icon="🌎",layout="wide")
@@ -15,6 +16,12 @@ def read_motion(f):
 def step(v,z): return np.repeat(v,2),np.column_stack([z[:-1],z[1:]]).reshape(-1)
 def fig_xy(x,y,xlab,ylab="Depth (m)",rev=True):
     f=go.Figure(go.Scatter(x=x,y=y,mode="lines")); f.update_xaxes(title=xlab); f.update_yaxes(title=ylab,autorange="reversed" if rev else True); return f
+
+def run_settings(cfg, record_name, record_units, scale_factor, dt_s, n_samples):
+    settings=asdict(cfg)
+    if np.isinf(settings["groundwater_depth_m"]): settings["groundwater_depth_m"]=None
+    settings.update({"record_name":record_name,"record_units":record_units,"scale_factor":float(scale_factor),"dt_s":float(dt_s),"n_samples":int(n_samples)})
+    return settings
 
 st.title("ELSRASSI Web"); st.caption("1D linear and equivalent-linear site response for vertically propagating SH waves")
 with st.expander("1 · Input acceleration record",True):
@@ -48,7 +55,8 @@ if run:
         p=validate_profile(p); curves=validate_custom_curves(curves) if model=="Custom" else curves
         cfg=SolverConfig(analysis_type=typ,input_location=loc,effective_strain_ratio=R,max_iterations=int(it),convergence_tolerance=tol,relaxation=relax,constitutive_model=model,groundwater_depth_m=gwd if gw else np.inf,rock_vs_mps=rv,rock_density_mg_m3=rr,rock_damping_percent=rd,darendeli_pi=PI,darendeli_ocr=OCR,darendeli_k0=K0,darendeli_alpha=alpha,darendeli_n_cycles=ncyc,darendeli_frequency_hz=freq,use_layer_specific_darendeli=layerpars)
         with st.spinner("Running analysis..."): r=run_analysis(acc,dt,p,cfg,curves)
-        st.session_state["r"],st.session_state["cfg"],st.session_state["p"],st.session_state["curves"]=r,cfg,p,curves
+        settings=run_settings(cfg,f.name if f else None,units,scale,dt,len(acc))
+        st.session_state["r"],st.session_state["cfg"],st.session_state["p"],st.session_state["curves"],st.session_state["settings"]=r,cfg,p,curves,settings
     except Exception as e: st.exception(e)
 if "r" in st.session_state:
     r=st.session_state.r; s=r["summary"]; st.header("Results"); a,b,c=st.columns(3); a.metric("Surface PGA",f'{s["surface_PGA_cm_s2"]:.3f} cm/s²'); b.metric("Input PGA",f'{s["input_PGA_cm_s2"]:.3f} cm/s²'); c.metric("Convergence",f'{s["iterations"]} iter',"Converged" if s["converged"] else "Not converged")
@@ -64,8 +72,57 @@ if "r" in st.session_state:
             c5,c6=st.columns(2); c5.plotly_chart(fig_xy(L.damping_percent,L.mid_depth_m,"Damping ratio (%)"),use_container_width=True); c6.plotly_chart(fig_xy(L.G_over_Gmax,L.mid_depth_m,"G/Gmax"),use_container_width=True)
     with tabs[3]: st.dataframe(r["history"],use_container_width=True)
     with tabs[4]:
-        st.dataframe(r["layers"],use_container_width=True); bio=io.BytesIO()
+        st.subheader("Numerical outputs")
+        st.dataframe(r["layers"],use_container_width=True)
+        profile_csv=r["layers"].to_csv(index=False)
+        time_csv=pd.DataFrame({"time_s":r["time"],"input_acc_cm_s2":r["input"],"surface_acc_cm_s2":r["surface"]}).to_csv(index=False)
+        transfer_csv=pd.DataFrame({"frequency_Hz":r["freq"],"transfer_function_amplitude":r["tf"]}).to_csv(index=False)
+        fas_csv=pd.DataFrame({"frequency_Hz":r["freq"],"input_fourier_amplitude":r["fas_in"],"surface_fourier_amplitude":r["fas_out"]}).to_csv(index=False)
+        acc_profile_csv=pd.DataFrame({"depth_m":r["acc_depth"],"maximum_acceleration_cm_s2":r["max_acc"]}).to_csv(index=False)
+        convergence_csv=r["history"].to_csv(index=False)
+        input_profile_csv=st.session_state.p.to_csv(index=False)
+        settings_json=json.dumps(st.session_state.settings,indent=2,allow_nan=False)
+        summary_json=json.dumps(s,indent=2,allow_nan=False)
+        custom_curves_csv=st.session_state.curves.to_csv(index=False) if st.session_state.curves is not None else None
+
+        c1,c2,c3=st.columns(3)
+        c1.download_button("Profile results CSV",profile_csv,"profile_results.csv","text/csv",use_container_width=True)
+        c2.download_button("Time histories CSV",time_csv,"time_history.csv","text/csv",use_container_width=True)
+        c3.download_button("Transfer function CSV",transfer_csv,"transfer_function.csv","text/csv",use_container_width=True)
+        c4,c5,c6=st.columns(3)
+        c4.download_button("Fourier spectra CSV",fas_csv,"fourier_spectra.csv","text/csv",use_container_width=True)
+        c5.download_button("PGA profile CSV",acc_profile_csv,"maximum_acceleration_profile.csv","text/csv",use_container_width=True)
+        c6.download_button("Input profile CSV",input_profile_csv,"input_profile.csv","text/csv",use_container_width=True)
+        if not r["history"].empty:
+            c7,c8=st.columns(2)
+            c7.download_button("Convergence history CSV",convergence_csv,"convergence_history.csv","text/csv",use_container_width=True)
+            if custom_curves_csv is not None: c8.download_button("Custom curves CSV",custom_curves_csv,"custom_curves.csv","text/csv",use_container_width=True)
+
+        readme="""ELSRASSI Web analysis package
+
+profile_results.csv: layer-midpoint compatible properties and response maxima
+time_history.csv: processed input and surface acceleration histories
+transfer_function.csv: input-to-surface transfer-function amplitude
+fourier_spectra.csv: input and surface Fourier amplitude spectra
+maximum_acceleration_profile.csv: maximum acceleration at layer interfaces / response levels
+convergence_history.csv: equivalent-linear iteration errors (when applicable)
+analysis_settings.json: complete settings captured when the run was executed
+input_profile.csv: soil profile used in the run
+custom_curves.csv: uploaded/edited custom curves (custom-curve analyses only)
+summary.json: principal run summary
+"""
+        bio=io.BytesIO()
         with zipfile.ZipFile(bio,"w",zipfile.ZIP_DEFLATED) as z:
-            z.writestr("profile_results.csv",r["layers"].to_csv(index=False)); z.writestr("time_history.csv",pd.DataFrame({"time_s":r["time"],"input_acc_cm_s2":r["input"],"surface_acc_cm_s2":r["surface"]}).to_csv(index=False)); z.writestr("summary.json",json.dumps(s,indent=2))
-        st.download_button("Download results ZIP",bio.getvalue(),"elsrassi_results.zip","application/zip",use_container_width=True)
+            z.writestr("README.txt",readme)
+            z.writestr("profile_results.csv",profile_csv)
+            z.writestr("time_history.csv",time_csv)
+            z.writestr("transfer_function.csv",transfer_csv)
+            z.writestr("fourier_spectra.csv",fas_csv)
+            z.writestr("maximum_acceleration_profile.csv",acc_profile_csv)
+            z.writestr("convergence_history.csv",convergence_csv)
+            z.writestr("analysis_settings.json",settings_json)
+            z.writestr("input_profile.csv",input_profile_csv)
+            if custom_curves_csv is not None: z.writestr("custom_curves.csv",custom_curves_csv)
+            z.writestr("summary.json",summary_json)
+        st.download_button("Download complete results ZIP",bio.getvalue(),"elsrassi_results.zip","application/zip",use_container_width=True,type="primary")
 st.caption("Engineering/research tool. Validate project-specific design analyses independently.")
