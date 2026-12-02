@@ -87,3 +87,55 @@ Strain is in percent. The app uses linear interpolation and clamps outside the s
 ## Important
 
 This app is intended for engineering/research workflows and should be independently checked for project-specific design use.
+
+## Native desktop application (Version 2)
+
+The repository also contains a native Windows/macOS/Linux desktop front end built with **PySide6 / Qt**. It uses the same `elsrassi_core.py` numerical solver as the Streamlit application.
+
+### Desktop features
+
+- Native file dialogs for acceleration records, profiles, projects and exports.
+- Editable layered soil profile.
+- Linear and equivalent-linear analysis.
+- Darendeli and custom modulus-reduction / damping curves.
+- Groundwater and bedrock controls.
+- Time histories, transfer function, Fourier spectra and depth profiles.
+- Convergence and layer-results tables.
+- Save / reopen complete ELSRASSI projects as `.elsr` files.
+- Export a complete reproducible results ZIP.
+- Windows executable packaging with PyInstaller.
+
+### Run the desktop application locally
+
+From Anaconda Prompt or another terminal in the repository folder:
+
+```bash
+python -m pip install -r requirements-desktop.txt
+python desktop_app.py
+```
+
+The desktop interface is independent of Streamlit; no browser or local web server is used.
+
+### Build a Windows application
+
+After installing the desktop requirements, run:
+
+```cmd
+build_windows.bat
+```
+
+The packaged application is created under:
+
+```text
+dist\ELSRASSI\
+```
+
+Run:
+
+```text
+dist\ELSRASSI\ELSRASSI.exe
+```
+
+The packaged program includes the Python runtime and required libraries, so the target user does not need Python, Anaconda, Streamlit or MATLAB installed.
+
+For initial testing, the folder-based PyInstaller build is intentionally used instead of a single-file executable because it starts faster and is easier to diagnose. A signed installer or one-file distribution can be added after the desktop workflow is validated.
